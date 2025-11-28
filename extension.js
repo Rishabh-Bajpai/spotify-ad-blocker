@@ -15,6 +15,10 @@ const WATCH_TIMEOUT = 3000;
 var AdBlocker = class AdBlocker {
     constructor(settings) {
         this.MAX_STREAM_VOLUME = Volume.getMixerControl().get_vol_max_norm();
+        if (!this.MAX_STREAM_VOLUME)
+            this.MAX_STREAM_VOLUME = 65536;
+
+        this.changingVolume = false;
 
         // GNOME 48
         if (Mpris.MediaSection == undefined) {
@@ -116,9 +120,15 @@ var AdBlocker = class AdBlocker {
             this.muteTimeout = 0;
         }
 
-        this.streams.forEach(s => s.set_volume(this.MAX_STREAM_VOLUME * this.settings.get_int('ad-volume-percentage') / 100));
-        // This needs to be called after changing the volume for it to take effect
-        this.streams.forEach(s => s.push_volume());
+        this.changingVolume = true;
+        try {
+            let vol = Math.floor(this.MAX_STREAM_VOLUME * this.settings.get_int('ad-volume-percentage') / 100);
+            this.streams.forEach(s => s.set_volume(vol));
+            // This needs to be called after changing the volume for it to take effect
+            this.streams.forEach(s => s.push_volume());
+        } finally {
+            this.changingVolume = false;
+        }
 
         this.button.set_child(this.ad_icon);
     }
@@ -148,8 +158,13 @@ var AdBlocker = class AdBlocker {
     }
 
     unmute() {
-        this.streams.forEach(s => s.set_volume(this.MAX_STREAM_VOLUME));
-        this.streams.forEach(s => s.push_volume());
+        this.changingVolume = true;
+        try {
+            this.streams.forEach(s => s.set_volume(this.MAX_STREAM_VOLUME));
+            this.streams.forEach(s => s.push_volume());
+        } finally {
+            this.changingVolume = false;
+        }
 
         this.button.set_child(this.music_icon);
     }
@@ -257,6 +272,8 @@ var AdBlocker = class AdBlocker {
         const streamId = stream.get_id();
         if (!this.streamVolumeHandlers.has(streamId)) {
             const handlerId = stream.connect('notify::volume', stream => {
+                if (this.changingVolume)
+                    return;
                 // Spotify may change the stream volume so we should check whether the
                 // stream volume needs to be muted or unmuted if this happens
                 this.update();
